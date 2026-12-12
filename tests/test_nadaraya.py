@@ -1,6 +1,9 @@
 import importlib.util
 import json
 import unittest
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -53,6 +56,26 @@ class NadarayaTests(unittest.TestCase):
         current["RSI14"] = 61
         signal, _ = nadaraya.classify_signal(current, previous)
         self.assertEqual(signal, "SELL_APPROACH")
+
+    def test_download_classifies_missing_and_insufficient(self):
+        dates = pd.bdate_range("2026-01-01", periods=30)
+        frame = pd.DataFrame({key: np.arange(30, dtype=float) for key in ["Open", "High", "Low", "Close", "Volume"]}, index=dates)
+        data = pd.concat({"OK.IS": frame, "SHORT.IS": frame.iloc[:10]}, axis=1)
+        with patch.dict(sys.modules, {"yfinance": SimpleNamespace(download=lambda *a, **k: data)}):
+            frames, failed = nadaraya.download_market(["OK", "SHORT", "NONE"])
+        self.assertEqual(list(frames), ["OK"])
+        self.assertEqual([d["reasonCode"] for d in failed], ["INSUFFICIENT_HISTORY", "NO_DATA"])
+
+    def test_attach_reports_data_quality_separately(self):
+        missing = [{"symbol": "MISS", "reasonCode": "NO_DATA"}]
+        history = [{"symbol": "NEW", "availableBars": 200, "requiredBars": nadaraya.MIN_NWE_BARS}]
+        updated = nadaraya.attach_nadaraya({"dataUnavailable": [{"symbol": "MAIN"}]}, [],
+            available_symbols=1, failed_symbols=1, insufficient_symbols=1, duration_seconds=1.0,
+            data_unavailable=missing, insufficient_history=history)
+        self.assertEqual(updated["nadarayaStatus"], "Kısmi veri")
+        self.assertEqual(updated["nadarayaDataUnavailable"], missing)
+        self.assertEqual(updated["nadarayaInsufficientHistory"], history)
+        self.assertEqual(updated["dataUnavailable"], [{"symbol": "MAIN"}])
 
     def test_attach_preserves_existing_scanner_fields(self):
         original = {"observations": [{"symbol": "THYAO"}], "tracking": [{"id": "x"}], "version": 2}
