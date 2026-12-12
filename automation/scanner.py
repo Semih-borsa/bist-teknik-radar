@@ -64,10 +64,10 @@ def extract_frame(download: pd.DataFrame, ticker: str) -> pd.DataFrame:
     return frame
 
 
-def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[str]]:
+def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[dict]]:
     import yfinance as yf
     frames: dict[str, pd.DataFrame] = {}
-    failed: list[str] = []
+    failed: list[dict] = []
     for start in range(0, len(symbols), 50):
         batch = symbols[start:start + 50]
         tickers = [symbol + ".IS" for symbol in batch]
@@ -75,15 +75,22 @@ def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[s
             data = yf.download(tickers, period="9mo", interval="1d", group_by="ticker",
                                auto_adjust=False, actions=False, progress=False,
                                threads=True, timeout=30)
-        except Exception:
-            failed.extend(batch)
+        except Exception as exc:
+            failed.extend({"symbol": symbol, "reasonCode": "DOWNLOAD_ERROR",
+                           "reason": f"Veri indirme hatası ({type(exc).__name__})."} for symbol in batch)
             continue
         for symbol, ticker in zip(batch, tickers):
             frame = extract_frame(data, ticker)
             if len(frame) >= 25:
                 frames[symbol] = frame
             else:
-                failed.append(symbol)
+                failed.append({
+                    "symbol": symbol,
+                    "reasonCode": "NO_DATA" if frame.empty else "INSUFFICIENT_HISTORY",
+                    "reason": "Yahoo Finance geçerli fiyat verisi döndürmedi." if frame.empty else "En az 25 işlem günü gerekli.",
+                    "availableBars": len(frame),
+                    "requiredBars": 25,
+                })
     return frames, failed
 
 
@@ -257,7 +264,21 @@ def telegram_message(feed: dict) -> str:
     observations, follow_ups = feed.get("observations", []), feed.get("followUps", [])
     names = {"momentum": "Momentum", "pullback": "Pullback", "weakening": "Zayıflama"}
     lines = ["📊 BIST TEKNİK GÖZLEM", f"Piyasa tarihi: {feed.get('marketDate') or '—'}",
-             f"Taranan: {feed.get('scannedSymbols', 0)} hisse"]
+             f"Taranan: {feed.get('scannedSymbols', 0)} / {feed.get('requestedSymbols', feed.get('scannedSymbols', 0))} hisse"]
+    unavailable = feed.get("dataUnavailable", [])
+    stale = feed.get("staleData", [])
+    if unavailable or stale:
+        lines.append("\n⚠️ Eksik veri")
+        groups = {"NO_DATA": "Veri yok", "INSUFFICIENT_HISTORY": "Yetersiz geçmiş", "DOWNLOAD_ERROR": "İndirme hatası"}
+        for code, title in groups.items():
+            symbols = [item["symbol"] for item in unavailable if item["reasonCode"] == code]
+            if symbols:
+                lines.append(f"• {title} ({len(symbols)}): " + ", ".join(symbols[:20]) +
+                             (f" … +{len(symbols)-20}" if len(symbols) > 20 else ""))
+        if stale:
+            lines.append(f"• Son piyasa tarihi eksik ({len(stale)}): " + ", ".join(item["symbol"] for item in stale[:20]) +
+                         (f" … +{len(stale)-20}" if len(stale) > 20 else ""))
+        lines.append("Tam liste: https://github.com/Semih-borsa/bist-teknik-radar/blob/main/automation/output/feed.json")
     if observations:
         lines.append(f"\nYeni gözlem: {len(observations)}")
         for item in observations[:35]:
@@ -310,6 +331,8 @@ def send_telegram(message: str) -> bool:
 
 def main() -> int:
     started = time.time()
+    symbols = []
+    failed = []
     try:
         symbols = load_tickers()
         frames, failed = download_market(symbols)
@@ -320,22 +343,31 @@ def main() -> int:
             observations.extend(observation(symbol, frame))
         observations.sort(key=lambda item: (item["strategy"], -(item.get("volumeRatio") or 0), item["symbol"]))
         market_date = max(frame.index[-1].date().isoformat() for frame in frames.values())
+        stale = [{"symbol": symbol, "lastMarketDate": frame.index[-1].date().isoformat(),
+                  "reasonCode": "STALE_DATA", "reason": "Son piyasa tarihine ait fiyat verisi yok."}
+                 for symbol, frame in sorted(frames.items())
+                 if frame.index[-1].date().isoformat() < market_date]
         tracking = build_tracking(load_previous_feed(), observations, market_date)
         tracking, follow_ups = evaluate_tracking(tracking, frames)
         feed = {
             "version": 2, "trackingVersion": 1, "updatedAt": now_iso(), "marketDate": market_date,
-            "status": "Güncel", "scannedSymbols": len(frames), "failedSymbols": len(failed),
+            "status": "Kısmi veri" if failed or stale else "Güncel",
+            "requestedSymbols": len(symbols), "scannedSymbols": len(frames), "failedSymbols": len(failed),
+            "dataUnavailable": failed, "staleData": stale,
             "durationSeconds": round(time.time() - started, 1), "observations": observations,
             "followUps": follow_ups, "tracking": tracking,
         }
         write_feed(feed)
         send_telegram(telegram_message(feed))
-        print(f"{len(frames)} hisse tarandı; {len(observations)} yeni gözlem; {len(follow_ups)} takip sonucu.")
+        print(f"{len(frames)} hisse tarandı; {len(failed)} veri alınamadı; {len(stale)} son gün verisi eksik; {len(observations)} yeni gözlem; {len(follow_ups)} takip sonucu.")
         return 0
     except Exception as exc:
         try:
             previous = load_previous_feed() or {"version": 2, "observations": [], "followUps": [], "tracking": []}
             previous.update({"updatedAt": now_iso(), "status": "Hata: " + str(exc)[:240]})
+            if symbols and len(failed) == len(symbols):
+                previous.update({"requestedSymbols": len(symbols), "scannedSymbols": 0,
+                                 "failedSymbols": len(failed), "dataUnavailable": failed, "staleData": []})
             write_feed(previous)
             send_telegram("⚠️ BIST teknik gözlem taraması tamamlanamadı.\n" + str(exc)[:300])
         except Exception:

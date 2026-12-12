@@ -4,6 +4,19 @@ Bu repo, BIST hisselerinde SMA 5/8/13 tabanlı teknik koşulları günlük kapan
 
 Sistem yalnızca teknik gözlem ve arşivleme içindir. Gerçek veya sanal işlem, portföy emri, hedef ya da stop üretmez.
 
+## Hisse evreni ve veri kalitesi
+
+12 Aralık 2026 güncellemesi: [BIST'in 1 Ekim 2026 pazar dağılımı](https://kap.org.tr/tr/api/file/download/4028328da0b8438601a0c5499df02818) ile mevcut liste birleştirildi. Doğrulanan 19 eski kod ve kot dışı ARTI/ROYAL çıkarıldı; diğer pazarlardaki mevcut kodlar korundu. Geçici olarak işlem sırası kapatılan YGYO listede tutulur; veri geldiğinde yeniden taranabilir.
+
+- Sembol listesi: `automation/tickers.txt` (tekil semboller).
+- `requestedSymbols`: istenen toplam; `scannedSymbols`: en az 25 geçerli barı olan; `failedSymbols`: alınamayan/yetersiz veri sayısı (önceki sayısal alan korunur).
+- `dataUnavailable`: veri alınamayan semboller, neden kodu ve mümkünse mevcut/gerekli bar sayısı. **NO_DATA** (geçerli fiyat verisi yok), **INSUFFICIENT_HISTORY** (25 bardan az), **DOWNLOAD_ERROR** (indirme istisnası). Veri yokluğu tek başına kot dışı kalındığı anlamına gelmez.
+- `staleData`: eldeki en güncel piyasa tarihine ulaşmayan, fakat geçmiş verisi bulunan semboller; son veri tarihi belirtilir.
+- `status`: eksik veri varsa **Kısmi veri**, aksi halde **Güncel**; tüm tarama başarısızsa **Hata**. Telegram'da ayrı eksik veri özeti, feed'de eksiksiz liste bulunur.
+- `nadarayaDataUnavailable`, `nadarayaInsufficientHistory` ve `nadarayaStaleData`: Nadaraya modülünün veri eksikleri (minimum 998 bar gereken uzun geçmiş eksikliği ayrıca gösterilir).
+
+SMA, hacim, Nadaraya ve takip hesapları değiştirilmemiştir. Eski gözlem/takip kayıtları arşiv olarak korunur. İleride yeni halka arz veya kod değişikliği olduğunda listeyi KAP/BIST ile doğrulayarak güncelleyin; yalnızca bir veri hatasına dayanarak sembol silmeyin.
+
 ## Nadaraya radar
 
 Mevcut SMA/Momentum/Pullback/Zayıflama tarama mantığı değiştirilmeden, bağımsız `automation/nadaraya.py` modülü eklenmiştir. Ana tarama tamamlandıktan sonra bu modül `feed.json` içine ayrı bir `nadaraya` bölümü ekler.
