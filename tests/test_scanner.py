@@ -14,6 +14,62 @@ scanner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scanner)
 
 
+class CoverageTests(unittest.TestCase):
+    def frame(self, periods=30, end="2026-12-11"):
+        dates = pd.bdate_range(end=end, periods=periods)
+        return pd.DataFrame({key: [100.0] * periods for key in ["Open", "High", "Low", "Close", "Volume"]}, index=dates)
+
+    def test_download_classifies_no_data_and_short_history(self):
+        good = self.frame()
+        short = self.frame(10)
+        data = pd.concat({"THYAO.IS": good, "NEW.IS": short}, axis=1)
+        fake = SimpleNamespace(download=lambda *args, **kwargs: data)
+        with patch.dict(sys.modules, {"yfinance": fake}):
+            frames, failed = scanner.download_market(["THYAO", "NEW", "MISSING"])
+        self.assertEqual(list(frames), ["THYAO"])
+        self.assertEqual([d["reasonCode"] for d in failed], ["INSUFFICIENT_HISTORY", "NO_DATA"])
+        self.assertEqual(failed[0]["availableBars"], 10)
+
+    def test_download_exception_reports_each_symbol(self):
+        fake = SimpleNamespace(download=lambda *a, **k: (_ for _ in ()).throw(TimeoutError()))
+        with patch.dict(sys.modules, {"yfinance": fake}):
+            frames, failed = scanner.download_market(["THYAO", "ASELS"])
+        self.assertEqual(frames, {})
+        self.assertEqual([d["symbol"] for d in failed], ["THYAO", "ASELS"])
+        self.assertTrue(all(d["reasonCode"] == "DOWNLOAD_ERROR" for d in failed))
+
+    def test_partial_report_names_unavailable_and_stale(self):
+        frames = {"THYAO": self.frame(), "STALE": self.frame(end="2026-12-10")}
+        failed = [{"symbol": "MISS", "reasonCode": "NO_DATA", "reason": "Veri yok"}]
+        with patch.object(scanner, "load_tickers", return_value=["THYAO", "STALE", "MISS"]), \
+             patch.object(scanner, "download_market", return_value=(frames, failed)), \
+             patch.object(scanner, "load_previous_feed", return_value={}), \
+             patch.object(scanner, "write_feed") as write, patch.object(scanner, "send_telegram") as send:
+            self.assertEqual(scanner.main(), 0)
+        feed = write.call_args.args[0]
+        self.assertEqual(feed["status"], "Kısmi veri")
+        self.assertEqual(feed["requestedSymbols"], 3)
+        self.assertEqual(feed["failedSymbols"], 1)
+        self.assertEqual(feed["dataUnavailable"], failed)
+        self.assertEqual(feed["staleData"][0]["symbol"], "STALE")
+        self.assertIn("MISS", send.call_args.args[0])
+        self.assertIn("STALE", send.call_args.args[0])
+
+    def test_complete_report_stays_current(self):
+        with patch.object(scanner, "load_tickers", return_value=["THYAO"]), \
+             patch.object(scanner, "download_market", return_value=({"THYAO": self.frame()}, [])), \
+             patch.object(scanner, "load_previous_feed", return_value={}), \
+             patch.object(scanner, "write_feed") as write, patch.object(scanner, "send_telegram"):
+            self.assertEqual(scanner.main(), 0)
+        self.assertEqual(write.call_args.args[0]["status"], "Güncel")
+
+    def test_ticker_updates_are_unique_and_old_symbols_absent(self):
+        symbols = scanner.load_tickers()
+        self.assertEqual(len(symbols), len(set(symbols)))
+        self.assertTrue({"TRALT", "TRMET", "TRENJ", "EFOR", "EREGL", "YGYO"}.issubset(symbols))
+        self.assertTrue({"KOZAA", "KOZAL", "IPEKE", "EFORC", "ARTI", "ROYAL"}.isdisjoint(symbols))
+
+
 class FollowUpTests(unittest.TestCase):
     def point(self, close=110, sma5=108, sma8=106, sma13=103, volume=1.2):
         return {"close": close, "sma5": sma5, "sma8": sma8, "sma13": sma13, "volumeRatio": volume}
