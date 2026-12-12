@@ -83,11 +83,11 @@ def extract_frame(download: pd.DataFrame, ticker: str) -> pd.DataFrame:
     return frame
 
 
-def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[str]]:
+def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[dict]]:
     import yfinance as yf
 
     frames: dict[str, pd.DataFrame] = {}
-    failed: list[str] = []
+    failed: list[dict] = []
     for start in range(0, len(symbols), 50):
         batch = symbols[start:start + 50]
         tickers = [symbol + ".IS" for symbol in batch]
@@ -103,8 +103,9 @@ def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[s
                 threads=True,
                 timeout=30,
             )
-        except Exception:
-            failed.extend(batch)
+        except Exception as exc:
+            failed.extend({"symbol": symbol, "reasonCode": "DOWNLOAD_ERROR",
+                           "reason": f"Veri indirme hatası ({type(exc).__name__})."} for symbol in batch)
             continue
 
         for symbol, ticker in zip(batch, tickers):
@@ -112,7 +113,13 @@ def download_market(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], list[s
             if len(frame) >= 25:
                 frames[symbol] = frame
             else:
-                failed.append(symbol)
+                failed.append({
+                    "symbol": symbol,
+                    "reasonCode": "NO_DATA" if frame.empty else "INSUFFICIENT_HISTORY",
+                    "reason": "Yahoo Finance geçerli fiyat verisi döndürmedi." if frame.empty else "En az 25 işlem günü gerekli.",
+                    "availableBars": len(frame),
+                    "requiredBars": 25,
+                })
 
     return frames, failed
 
@@ -385,11 +392,17 @@ def attach_nadaraya(
     failed_symbols: int,
     insufficient_symbols: int,
     duration_seconds: float,
+    data_unavailable: list[dict] | None = None,
+    insufficient_history: list[dict] | None = None,
+    stale_data: list[dict] | None = None,
 ) -> dict:
     updated = dict(feed)
     updated["nadarayaVersion"] = 1
     updated["nadarayaUpdatedAt"] = now_iso()
-    updated["nadarayaStatus"] = "Güncel"
+    updated["nadarayaStatus"] = "Kısmi veri" if failed_symbols or insufficient_symbols or stale_data else "Güncel"
+    updated["nadarayaDataUnavailable"] = data_unavailable or []
+    updated["nadarayaInsufficientHistory"] = insufficient_history or []
+    updated["nadarayaStaleData"] = stale_data or []
     updated["nadarayaConfig"] = {
         "method": "endpoint-non-repainting",
         "source": "Close",
@@ -417,6 +430,8 @@ def main() -> int:
     started = time.time()
     feed = load_feed()
 
+    symbols = []
+    failed = []
     try:
         symbols = load_tickers()
         frames, failed = download_market(symbols)
@@ -424,6 +439,14 @@ def main() -> int:
             raise RuntimeError("Nadaraya için piyasa verisi alınamadı.")
 
         results, insufficient = scan_nadaraya(frames)
+        history = [{"symbol": symbol, "reasonCode": "INSUFFICIENT_HISTORY",
+                    "reason": f"Nadaraya için en az {MIN_NWE_BARS} işlem günü gerekli.",
+                    "availableBars": len(frame), "requiredBars": MIN_NWE_BARS}
+                   for symbol, frame in sorted(frames.items()) if len(frame) < MIN_NWE_BARS]
+        market_date = feed.get("marketDate") or max(frame.index[-1].date().isoformat() for frame in frames.values())
+        stale = [{"symbol": symbol, "lastMarketDate": frame.index[-1].date().isoformat(),
+                  "reasonCode": "STALE_DATA", "reason": "Son piyasa tarihine ait fiyat verisi yok."}
+                 for symbol, frame in sorted(frames.items()) if frame.index[-1].date().isoformat() < market_date]
         updated = attach_nadaraya(
             feed,
             results,
@@ -431,11 +454,14 @@ def main() -> int:
             failed_symbols=len(failed),
             insufficient_symbols=insufficient,
             duration_seconds=time.time() - started,
+            data_unavailable=failed,
+            insufficient_history=history,
+            stale_data=stale,
         )
         write_feed(updated)
         print(
             f"Nadaraya: {len(frames)} hisse verisi; {len(results)} eşleşme; "
-            f"{insufficient} hissede yeterli geçmiş yok."
+            f"{len(failed)} veri alınamadı; {insufficient} hissede yeterli geçmiş yok; {len(stale)} son gün verisi eksik."
         )
         return 0
 
@@ -444,6 +470,13 @@ def main() -> int:
         if feed:
             feed["nadarayaUpdatedAt"] = now_iso()
             feed["nadarayaStatus"] = "Hata: " + str(exc)[:240]
+            if symbols and len(failed) == len(symbols):
+                feed["nadarayaDataUnavailable"] = failed
+                feed["nadarayaInsufficientHistory"] = []
+                feed["nadarayaStaleData"] = []
+                feed["nadarayaStats"] = {"availableSymbols": 0, "failedSymbols": len(failed),
+                                         "insufficientHistorySymbols": 0, "matches": 0,
+                                         "durationSeconds": round(time.time() - started, 1)}
             write_feed(feed)
         print(f"Nadaraya taraması atlandı: {exc}")
         return 0
