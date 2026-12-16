@@ -371,8 +371,6 @@ def main() -> int:
         if original.get("sessionValidation") == "BIST_CLOSE_GATE_V1" and original.get("marketDate") == market_date:
             feed.update({k:v for k,v in original.items() if k.startswith("nadaraya")})
         write_feed(feed)
-        if original.get("sessionValidation") != "BIST_CLOSE_GATE_V1" or original.get("marketDate") != market_date:
-            send_telegram(telegram_message(feed))
         print(f"{len(frames)} hisse tarandı; {len(failed)} veri alınamadı; {len(stale)} son gün verisi eksik; {len(observations)} yeni gözlem; {len(follow_ups)} takip sonucu.")
         return 0
     except Exception as exc:
