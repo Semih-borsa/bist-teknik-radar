@@ -1,6 +1,6 @@
 # BIST Teknik Gözlem Köprüsü
 
-Bu repo, BIST hisselerinde SMA 5/8/13 tabanlı teknik koşulları günlük kapanış verileriyle tarar. Yeni gözlemleri T+1, T+3 ve T+5 işlem günlerinde tekrar değerlendirir. Sonuçları Telegram'a gönderir ve Android uygulamasının okuyacağı `automation/output/feed.json` dosyasını üretir.
+Bu repo, BIST hisselerinde SMA 5/8/13 tabanlı teknik koşulları günlük kapanış verileriyle tarar. Yeni gözlemleri T+1, T+3 ve T+5 işlem günlerinde tekrar değerlendirir. Sonuçları Android uygulamasının okuyacağı `automation/output/feed.json` dosyasını üretir.
 
 Sistem yalnızca teknik gözlem ve arşivleme içindir. Gerçek veya sanal işlem, portföy emri, hedef ya da stop üretmez.
 
@@ -51,20 +51,16 @@ Nadaraya hesabı repaint kullanmayan endpoint yöntemiyle yapılır. Varsayılan
 
 Bu etiketler AL/SAT tavsiyesi değil, kurala dayalı teknik durum açıklamasıdır.
 
-## Bir defalık ayarlar
+## Android feed bağlantısı
 
-1. Repo, Android uygulamasının anonim feed dosyasını anahtarsız okuyabilmesi için public olmalıdır.
-2. `Settings > Secrets and variables > Actions` bölümünde `TELEGRAM_TOKEN` ve `TELEGRAM_CHAT_ID` secret değerleri tanımlanır.
-3. `Actions > BIST teknik gözlem > Run workflow` ile ilk tarama başlatılır.
-4. Android uygulamasına şu adres kaydedilir:
+`https://raw.githubusercontent.com/Semih-borsa/bist-teknik-radar/main/automation/output/feed.json`
 
-   `https://raw.githubusercontent.com/Semih-borsa/bist-teknik-radar/main/automation/output/feed.json`
+Sonuçlar yalnızca feed'e yayımlanır. Otomatik Telegram bildirimi kapalıdır; zamanlanmış tarama Telegram anahtarı veya sohbet kimliği kullanmaz.
 
-Diğer tarama repoları bu projeden bağımsızdır ve değiştirilmez.
+## Tamamlanmış seans koruması
 
-## Telegram sorun giderme
+Her iki tarayıcı gerçek çalıştırma saatini Europe/Istanbul ile kontrol eder. [BIST Pay Piyasası işlem saatlerindeki](https://www.borsaistanbul.com/piyasalar/pay-piyasasi/islem-saatleri) 18:10 kapanışından sonra 15 dakika tampon uygulanır. Hafta sonu ve [resmî tam gün tatillerinde](https://www.borsaistanbul.com/resmi-tatil-gunleri) tarama yapılmaz; yarım günler için de daha erken taramaya izin verilmez. Tanımlanmamış takvim yılı tahmin edilmez: resmî takvim yayımlandığında `automation/completed_session.py` güncellenmelidir. Seans tamamlanmadıysa ya da beklenen tarihe ait geçerli veri hiç yoksa çalışma nedeni konsolda açıklanır, feed ve takip korunur, Telegram gönderilmez. Olası olağanüstü seans değişiklikleri için BIST duyurularına bakın.
 
-- `TELEGRAM_TOKEN`, BotFather'ın verdiği iki nokta içeren değerin tamamıdır.
-- `TELEGRAM_CHAT_ID`, `getUpdates` yanıtındaki `chat.id` değeridir; yalnız rakamlardan oluşur (gruplarda başında `-` olabilir).
-- Botla özel sohbette önce **Start** seçilmeli ve en az bir mesaj gönderilmelidir.
-- Telegram geçici olarak mesajı reddetse bile tarama ve feed güncellemesi artık tamamlanır; hata açıklaması Actions kaydında görünür.
+Her sembolde yalnızca beklenen tarihli son bar kabul edilir. Eski veri ayrı görünür; birebir tekrar tekilleştirilir, çelişen tekrar reddedilir. T+ günleri borsa takviminden gelir; sembol verisi eksikse daha sonraki günün sonucu onun yerine yazılmaz. Doğrulama, seans ve bar tarihini kapsar; kaynak kapanış yayınının borsa tarafından sertifikalandığı anlamına gelmez.
+
+15 ve 16 Aralık 2026'nın seans içi gözlem ve takip sonuçları aktif listeden ayrılarak `provisionalQuarantine` alanında tutulur. Özgün feed'ler [15 Aralık](https://github.com/Semih-borsa/bist-teknik-radar/blob/b573316f790770447172e88fc4bc8bb88034a9a3/automation/output/feed.json) ve [16 Aralık](https://github.com/Semih-borsa/bist-teknik-radar/blob/3f8e578e22d515b3244adbb7ab675340063f7970/automation/output/feed.json) commitlerinde değişmeden durur. Daha eski geçmiş bu işlemle doğrulanmaz. Bu geçiş herhangi bir backfill veya Telegram gönderimi yapmaz.

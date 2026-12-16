@@ -41,7 +41,8 @@ class CoverageTests(unittest.TestCase):
     def test_partial_report_names_unavailable_and_stale(self):
         frames = {"THYAO": self.frame(), "STALE": self.frame(end="2026-12-10")}
         failed = [{"symbol": "MISS", "reasonCode": "NO_DATA", "reason": "Veri yok"}]
-        with patch.object(scanner, "load_tickers", return_value=["THYAO", "STALE", "MISS"]), \
+        with patch.object(scanner.session, "decision", return_value=("2026-12-11", "READY")), \
+             patch.object(scanner, "load_tickers", return_value=["THYAO", "STALE", "MISS"]), \
              patch.object(scanner, "download_market", return_value=(frames, failed)), \
              patch.object(scanner, "load_previous_feed", return_value={}), \
              patch.object(scanner, "write_feed") as write, patch.object(scanner, "send_telegram") as send:
@@ -52,11 +53,13 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(feed["failedSymbols"], 1)
         self.assertEqual(feed["dataUnavailable"], failed)
         self.assertEqual(feed["staleData"][0]["symbol"], "STALE")
-        self.assertIn("MISS", send.call_args.args[0])
-        self.assertIn("STALE", send.call_args.args[0])
+        send.assert_not_called()
+        self.assertIn("MISS", scanner.telegram_message(feed))
+        self.assertIn("STALE", scanner.telegram_message(feed))
 
     def test_complete_report_stays_current(self):
-        with patch.object(scanner, "load_tickers", return_value=["THYAO"]), \
+        with patch.object(scanner.session, "decision", return_value=("2026-12-11", "READY")), \
+             patch.object(scanner, "load_tickers", return_value=["THYAO"]), \
              patch.object(scanner, "download_market", return_value=({"THYAO": self.frame()}, [])), \
              patch.object(scanner, "load_previous_feed", return_value={}), \
              patch.object(scanner, "write_feed") as write, patch.object(scanner, "send_telegram"):
