@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   scan:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -26,6 +27,8 @@ jobs:
           cache-dependency-path: automation/requirements.txt
       - name: Bağımlılıkları yükle
         run: pip install -r automation/requirements.txt
+      - name: Testleri çalıştır
+        run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Teknik gözlem taramasını çalıştır
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -33,8 +36,6 @@ jobs:
         run: python automation/scanner.py
       - name: Nadaraya taramasını çalıştır
         run: python automation/nadaraya.py
-      - name: Testleri çalıştır
-        run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Uygulama feed dosyasını güncelle
         run: |
           git config user.name "borsa-tarayici-bot"
