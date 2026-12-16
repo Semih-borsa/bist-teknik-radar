@@ -41,7 +41,8 @@ class CoverageTests(unittest.TestCase):
     def test_partial_report_names_unavailable_and_stale(self):
         frames = {"THYAO": self.frame(), "STALE": self.frame(end="2026-12-10")}
         failed = [{"symbol": "MISS", "reasonCode": "NO_DATA", "reason": "Veri yok"}]
-        with patch.object(scanner, "load_tickers", return_value=["THYAO", "STALE", "MISS"]), \
+        with patch.object(scanner.session, "decision", return_value=("2026-12-11", "READY")), \
+             patch.object(scanner, "load_tickers", return_value=["THYAO", "STALE", "MISS"]), \
              patch.object(scanner, "download_market", return_value=(frames, failed)), \
              patch.object(scanner, "load_previous_feed", return_value={}), \
              patch.object(scanner, "write_feed") as write, patch.object(scanner, "send_telegram") as send:
@@ -56,7 +57,8 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("STALE", send.call_args.args[0])
 
     def test_complete_report_stays_current(self):
-        with patch.object(scanner, "load_tickers", return_value=["THYAO"]), \
+        with patch.object(scanner.session, "decision", return_value=("2026-12-11", "READY")), \
+             patch.object(scanner, "load_tickers", return_value=["THYAO"]), \
              patch.object(scanner, "download_market", return_value=({"THYAO": self.frame()}, [])), \
              patch.object(scanner, "load_previous_feed", return_value={}), \
              patch.object(scanner, "write_feed") as write, patch.object(scanner, "send_telegram"):
