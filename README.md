@@ -1,6 +1,6 @@
 # BIST Teknik Gözlem Köprüsü
 
-Bu repo, BIST hisselerinde SMA 5/8/13 tabanlı teknik koşulları günlük kapanış verileriyle tarar. Yeni gözlemleri T+1, T+3 ve T+5 işlem günlerinde tekrar değerlendirir. Sonuçları Telegram'a gönderir ve Android uygulamasının okuyacağı `automation/output/feed.json` dosyasını üretir.
+Bu repo, BIST hisselerinde SMA 5/8/13 tabanlı teknik koşulları günlük kapanış verileriyle tarar. Yeni gözlemleri T+1, T+3 ve T+5 işlem günlerinde tekrar değerlendirir. Sonuçları Android uygulamasının okuyacağı `automation/output/feed.json` dosyasını üretir.
 
 Sistem yalnızca teknik gözlem ve arşivleme içindir. Gerçek veya sanal işlem, portföy emri, hedef ya da stop üretmez.
 
@@ -51,23 +51,11 @@ Nadaraya hesabı repaint kullanmayan endpoint yöntemiyle yapılır. Varsayılan
 
 Bu etiketler AL/SAT tavsiyesi değil, kurala dayalı teknik durum açıklamasıdır.
 
-## Bir defalık ayarlar
+## Android feed bağlantısı
 
-1. Repo, Android uygulamasının anonim feed dosyasını anahtarsız okuyabilmesi için public olmalıdır.
-2. `Settings > Secrets and variables > Actions` bölümünde `TELEGRAM_TOKEN` ve `TELEGRAM_CHAT_ID` secret değerleri tanımlanır.
-3. `Actions > BIST teknik gözlem > Run workflow` ile ilk tarama başlatılır.
-4. Android uygulamasına şu adres kaydedilir:
+`https://raw.githubusercontent.com/Semih-borsa/bist-teknik-radar/main/automation/output/feed.json`
 
-   `https://raw.githubusercontent.com/Semih-borsa/bist-teknik-radar/main/automation/output/feed.json`
-
-Diğer tarama repoları bu projeden bağımsızdır ve değiştirilmez.
-
-## Telegram sorun giderme
-
-- `TELEGRAM_TOKEN`, BotFather'ın verdiği iki nokta içeren değerin tamamıdır.
-- `TELEGRAM_CHAT_ID`, `getUpdates` yanıtındaki `chat.id` değeridir; yalnız rakamlardan oluşur (gruplarda başında `-` olabilir).
-- Botla özel sohbette önce **Start** seçilmeli ve en az bir mesaj gönderilmelidir.
-- Telegram geçici olarak mesajı reddetse bile tarama ve feed güncellemesi artık tamamlanır; hata açıklaması Actions kaydında görünür.
+Sonuçlar yalnızca feed'e yayımlanır. Otomatik Telegram bildirimi kapalıdır; zamanlanmış tarama Telegram anahtarı veya sohbet kimliği kullanmaz.
 
 ## Tamamlanmış seans koruması
 
