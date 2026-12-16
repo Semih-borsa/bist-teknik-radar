@@ -53,8 +53,9 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(feed["failedSymbols"], 1)
         self.assertEqual(feed["dataUnavailable"], failed)
         self.assertEqual(feed["staleData"][0]["symbol"], "STALE")
-        self.assertIn("MISS", send.call_args.args[0])
-        self.assertIn("STALE", send.call_args.args[0])
+        send.assert_not_called()
+        self.assertIn("MISS", scanner.telegram_message(feed))
+        self.assertIn("STALE", scanner.telegram_message(feed))
 
     def test_complete_report_stays_current(self):
         with patch.object(scanner.session, "decision", return_value=("2026-12-11", "READY")), \
