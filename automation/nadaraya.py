@@ -15,6 +15,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+if __name__ == "__main__":
+    import completed_session as session
+else:
+    from automation import completed_session as session
+
 
 ROOT = Path(__file__).resolve().parent
 TICKERS_PATH = ROOT / "tickers.txt"
@@ -79,7 +84,7 @@ def extract_frame(download: pd.DataFrame, ticker: str) -> pd.DataFrame:
         return pd.DataFrame()
 
     frame = frame[required].dropna(subset=["Open", "High", "Low", "Close"]).copy()
-    frame.index = pd.to_datetime(frame.index).tz_localize(None)
+    frame.index = pd.to_datetime(frame.index)
     return frame
 
 
@@ -427,26 +432,32 @@ def attach_nadaraya(
 
 
 def main() -> int:
+    market_date, status = session.decision()
+    if not market_date:
+        print(f"Tarama atlandı: {status}; önceki kapanış ve takip değişmedi.")
+        return 0
     started = time.time()
     feed = load_feed()
+    if feed.get("sessionValidation") != "BIST_CLOSE_GATE_V1" or feed.get("marketDate") != market_date:
+        print("Nadaraya atlandı: aynı seansa ait doğrulanmış ana feed yok.")
+        return 0
 
     symbols = []
     failed = []
     try:
         symbols = load_tickers()
         frames, failed = download_market(symbols)
+        frames, stale = session.partition_frames(frames, failed, market_date)
         if not frames:
-            raise RuntimeError("Nadaraya için piyasa verisi alınamadı.")
+            print(f"Tarama atlandı: EXPECTED_CLOSE_UNAVAILABLE ({market_date}); "
+                  f"{len(failed)} veri hatası, {len(stale)} eski veri; önceki kapanış korundu.")
+            return 0
 
         results, insufficient = scan_nadaraya(frames)
         history = [{"symbol": symbol, "reasonCode": "INSUFFICIENT_HISTORY",
                     "reason": f"Nadaraya için en az {MIN_NWE_BARS} işlem günü gerekli.",
                     "availableBars": len(frame), "requiredBars": MIN_NWE_BARS}
                    for symbol, frame in sorted(frames.items()) if len(frame) < MIN_NWE_BARS]
-        market_date = feed.get("marketDate") or max(frame.index[-1].date().isoformat() for frame in frames.values())
-        stale = [{"symbol": symbol, "lastMarketDate": frame.index[-1].date().isoformat(),
-                  "reasonCode": "STALE_DATA", "reason": "Son piyasa tarihine ait fiyat verisi yok."}
-                 for symbol, frame in sorted(frames.items()) if frame.index[-1].date().isoformat() < market_date]
         updated = attach_nadaraya(
             feed,
             results,

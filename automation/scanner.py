@@ -13,6 +13,11 @@ from pathlib import Path
 
 import pandas as pd
 
+if __name__ == "__main__":
+    import completed_session as session
+else:
+    from automation import completed_session as session
+
 
 ROOT = Path(__file__).resolve().parent
 TICKERS_PATH = ROOT / "tickers.txt"
@@ -60,7 +65,7 @@ def extract_frame(download: pd.DataFrame, ticker: str) -> pd.DataFrame:
     if any(column not in frame.columns for column in required):
         return pd.DataFrame()
     frame = frame[required].dropna(subset=["Open", "High", "Low", "Close"]).copy()
-    frame.index = pd.to_datetime(frame.index).tz_localize(None)
+    frame.index = pd.to_datetime(frame.index)
     return frame
 
 
@@ -228,12 +233,13 @@ def evaluate_tracking(tracking: list[dict], frames: dict[str, pd.DataFrame]) -> 
         signal_date = track.get("signalDate")
         if signal_date not in dates:
             continue
-        signal_position = dates.index(signal_date)
+        positions = {day: i for i, day in enumerate(dates)}
         checks = [item for item in track.get("checks", []) if isinstance(item, dict) and item.get("offset") in FOLLOW_UP_OFFSETS]
         by_offset = {item["offset"]: item for item in checks}
         for offset in FOLLOW_UP_OFFSETS:
-            target_position = signal_position + offset
-            if target_position >= len(data):
+            target = session.followup_date(signal_date, offset)
+            target_position = positions.get(target)
+            if offset in by_offset or target_position is None:
                 continue
             row = data.iloc[target_position]
             point = market_point(row, dates[target_position])
@@ -269,7 +275,8 @@ def telegram_message(feed: dict) -> str:
     stale = feed.get("staleData", [])
     if unavailable or stale:
         lines.append("\n⚠️ Eksik veri")
-        groups = {"NO_DATA": "Veri yok", "INSUFFICIENT_HISTORY": "Yetersiz geçmiş", "DOWNLOAD_ERROR": "İndirme hatası"}
+        groups = {"NO_DATA": "Veri yok", "INSUFFICIENT_HISTORY": "Yetersiz geçmiş", "DOWNLOAD_ERROR": "İndirme hatası",
+                  "CONFLICTING_DAILY_BAR": "Çelişkili günlük bar"}
         for code, title in groups.items():
             symbols = [item["symbol"] for item in unavailable if item["reasonCode"] == code]
             if symbols:
@@ -330,49 +337,46 @@ def send_telegram(message: str) -> bool:
 
 
 def main() -> int:
+    market_date, status = session.decision()
+    if not market_date:
+        print(f"Tarama atlandı: {status}; önceki kapanış ve takip değişmedi.")
+        return 0
     started = time.time()
     symbols = []
     failed = []
     try:
         symbols = load_tickers()
         frames, failed = download_market(symbols)
+        frames, stale = session.partition_frames(frames, failed, market_date)
         if not frames:
-            raise RuntimeError("Doğrulanmış piyasa verisi alınamadı.")
+            print(f"Tarama atlandı: EXPECTED_CLOSE_UNAVAILABLE ({market_date}); "
+                  f"{len(failed)} veri hatası, {len(stale)} eski veri; önceki kapanış korundu.")
+            return 0
         observations = []
         for symbol, frame in frames.items():
             observations.extend(observation(symbol, frame))
         observations.sort(key=lambda item: (item["strategy"], -(item.get("volumeRatio") or 0), item["symbol"]))
-        market_date = max(frame.index[-1].date().isoformat() for frame in frames.values())
-        stale = [{"symbol": symbol, "lastMarketDate": frame.index[-1].date().isoformat(),
-                  "reasonCode": "STALE_DATA", "reason": "Son piyasa tarihine ait fiyat verisi yok."}
-                 for symbol, frame in sorted(frames.items())
-                 if frame.index[-1].date().isoformat() < market_date]
-        tracking = build_tracking(load_previous_feed(), observations, market_date)
+        original = load_previous_feed()
+        previous, quarantine = session.quarantine(original, track_id, signal_track)
+        tracking = build_tracking(previous, observations, market_date)
         tracking, follow_ups = evaluate_tracking(tracking, frames)
         feed = {
-            "version": 2, "trackingVersion": 1, "updatedAt": now_iso(), "marketDate": market_date,
+            "version": 2, "trackingVersion": 1, "sessionValidation": "BIST_CLOSE_GATE_V1", "provisionalQuarantine": quarantine, "provisionalSnapshots": session.SNAPSHOTS, "updatedAt": now_iso(), "marketDate": market_date,
             "status": "Kısmi veri" if failed or stale else "Güncel",
             "requestedSymbols": len(symbols), "scannedSymbols": len(frames), "failedSymbols": len(failed),
             "dataUnavailable": failed, "staleData": stale,
             "durationSeconds": round(time.time() - started, 1), "observations": observations,
             "followUps": follow_ups, "tracking": tracking,
         }
+        if original.get("sessionValidation") == "BIST_CLOSE_GATE_V1" and original.get("marketDate") == market_date:
+            feed.update({k:v for k,v in original.items() if k.startswith("nadaraya")})
         write_feed(feed)
-        send_telegram(telegram_message(feed))
+        if original.get("sessionValidation") != "BIST_CLOSE_GATE_V1" or original.get("marketDate") != market_date:
+            send_telegram(telegram_message(feed))
         print(f"{len(frames)} hisse tarandı; {len(failed)} veri alınamadı; {len(stale)} son gün verisi eksik; {len(observations)} yeni gözlem; {len(follow_ups)} takip sonucu.")
         return 0
     except Exception as exc:
-        try:
-            previous = load_previous_feed() or {"version": 2, "observations": [], "followUps": [], "tracking": []}
-            previous.update({"updatedAt": now_iso(), "status": "Hata: " + str(exc)[:240]})
-            if symbols and len(failed) == len(symbols):
-                previous.update({"requestedSymbols": len(symbols), "scannedSymbols": 0,
-                                 "failedSymbols": len(failed), "dataUnavailable": failed, "staleData": []})
-            write_feed(previous)
-            send_telegram("⚠️ BIST teknik gözlem taraması tamamlanamadı.\n" + str(exc)[:300])
-        except Exception:
-            pass
-        print(str(exc), file=sys.stderr)
+        print(f"SCAN_ERROR: {type(exc).__name__}; önceki kapanış korundu.", file=sys.stderr)
         return 1
 
 
