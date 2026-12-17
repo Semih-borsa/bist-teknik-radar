@@ -345,6 +345,16 @@ def main() -> int:
     symbols = []
     failed = []
     try:
+        original = load_previous_feed()
+        previous_day = original.get("marketDate")
+        trusted = original.get("sessionValidation") == "BIST_CLOSE_GATE_V1"
+        if trusted and isinstance(previous_day, str) and previous_day > market_date:
+            print("Tarama atlandı: NEWER_CLOSE_PRESENT; daha yeni kapanış korundu.")
+            return 0
+        if status == "OVERNIGHT_CATCH_UP" and trusted and previous_day == market_date and original.get("status") == "Güncel":
+            print(f"Tarama atlandı: CLOSE_ALREADY_COMPLETE ({market_date}).")
+            return 0
+        print(f"Tarama hedefi: {market_date} ({status}).")
         symbols = load_tickers()
         frames, failed = download_market(symbols)
         frames, stale = session.partition_frames(frames, failed, market_date)
@@ -356,12 +366,17 @@ def main() -> int:
         for symbol, frame in frames.items():
             observations.extend(observation(symbol, frame))
         observations.sort(key=lambda item: (item["strategy"], -(item.get("volumeRatio") or 0), item["symbol"]))
-        original = load_previous_feed()
+        if status == "OVERNIGHT_CATCH_UP" and trusted and previous_day == market_date:
+            previous_symbols = original.get("scannedSymbols")
+            if isinstance(previous_symbols, int) and len(frames) <= previous_symbols:
+                print(f"Tarama atlandı: NO_COVERAGE_IMPROVEMENT ({market_date}); önceki kapanış korundu.")
+                return 0
         previous, quarantine = session.quarantine(original, track_id, signal_track)
         tracking = build_tracking(previous, observations, market_date)
         tracking, follow_ups = evaluate_tracking(tracking, frames)
         feed = {
             "version": 2, "trackingVersion": 1, "sessionValidation": "BIST_CLOSE_GATE_V1", "provisionalQuarantine": quarantine, "provisionalSnapshots": session.SNAPSHOTS, "updatedAt": now_iso(), "marketDate": market_date,
+            "sessionRunMode": status,
             "status": "Kısmi veri" if failed or stale else "Güncel",
             "requestedSymbols": len(symbols), "scannedSymbols": len(frames), "failedSymbols": len(failed),
             "dataUnavailable": failed, "staleData": stale,
