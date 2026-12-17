@@ -66,3 +66,54 @@ class SessionTests(unittest.TestCase):
         prepared=frame(DAY).drop(pd.Timestamp("2026-12-15"))
         retained={"id":"a","symbol":"AAA","signalDate":"2026-12-14","checks":[],"strategy":"momentum","event":"x"}
         self.assertEqual(scanner.evaluate_tracking([retained],{"AAA":prepared})[1],[])
+
+class OvernightTests(unittest.TestCase):
+    def test_late_job_and_cutoff(self):
+        cases = [
+            ("2026-12-17T01:41:00+03:00", (DAY,"OVERNIGHT_CATCH_UP")),
+            ("2026-12-17T05:59:59+03:00", (DAY,"OVERNIGHT_CATCH_UP")),
+            ("2026-12-17T06:00:00+03:00", (None,"BEFORE_COMPLETED_SESSION")),
+            ("2026-12-19T00:17:00+03:00", ("2026-12-18","OVERNIGHT_CATCH_UP")),
+            ("2026-12-20T00:17:00+03:00", (None,"MARKET_CLOSED")),
+            ("2026-12-21T00:17:00+03:00", (None,"BEFORE_COMPLETED_SESSION")),
+            ("2026-10-30T00:17:00+03:00", (None,"BEFORE_COMPLETED_SESSION")),
+            ("2027-01-01T00:17:00+03:00", (None,"CALENDAR_UNKNOWN")),
+        ]
+        for instant, result in cases:
+            with self.subTest(instant=instant):
+                self.assertEqual(s.decision(datetime.fromisoformat(instant)),result)
+
+    def test_both_main_entrypoints_use_job_start_and_ignore_intraday_rows(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import json
+        completed=frame(DAY,180)
+        input_frames={"AAA":pd.concat([completed,frame("2026-12-17",1)]),"STALE":frame("2026-12-15")}
+        with TemporaryDirectory() as tmp:
+            feed=Path(tmp)/"feed.json"
+            with patch.dict("os.environ",{"BIST_SCAN_STARTED_AT":"2026-12-16T22:41:00+00:00"}), patch.object(scanner,"FEED_PATH",feed), patch.object(nadaraya,"FEED_PATH",feed), patch.object(scanner,"download_market",return_value=(input_frames,[])), patch.object(nadaraya,"download_market",return_value=(input_frames,[])), patch.object(scanner,"send_telegram") as telegram:
+                self.assertEqual(scanner.main(),0)
+                self.assertEqual(nadaraya.main(),0)
+                report=json.loads(feed.read_text())
+                self.assertEqual(report["marketDate"],DAY)
+                self.assertEqual(report["nadarayaMarketDate"],DAY)
+                self.assertEqual(report["sessionRunMode"],"OVERNIGHT_CATCH_UP")
+                self.assertEqual(report["nadarayaSessionRunMode"],"OVERNIGHT_CATCH_UP")
+                self.assertEqual(report["scannedSymbols"],1)
+                self.assertEqual(report["nadarayaStats"]["availableSymbols"],1)
+                self.assertTrue(all(r["marketDate"]==DAY for r in report["observations"]+report["nadaraya"]))
+                telegram.assert_not_called()
+
+    def test_late_run_does_not_replace_newer_or_complete_close(self):
+        for day, status in [("2026-12-17","Kısmi veri"), (DAY,"Güncel")]:
+            prior={"marketDate":day,"status":status,"sessionValidation":"BIST_CLOSE_GATE_V1",
+                   "nadarayaStatus":"Güncel","nadarayaMarketDate":day}
+            for module in (scanner,nadaraya):
+                fn="load_previous_feed" if module is scanner else "load_feed"
+                with patch.dict("os.environ",{"BIST_SCAN_STARTED_AT":"2026-12-16T22:41:00+00:00"}), patch.object(module,fn,return_value=prior), patch.object(module,"download_market") as fetch, patch.object(module,"write_feed") as write:
+                    self.assertEqual(module.main(),0); fetch.assert_not_called();write.assert_not_called()
+
+    def test_bad_pinned_clock_fails_closed(self):
+        for raw in ("bad","2026-12-17T01:41:00"):
+            with patch.dict("os.environ",{"BIST_SCAN_STARTED_AT":raw}):
+                self.assertEqual(s.decision(),(None,"INVALID_SCAN_CLOCK"))

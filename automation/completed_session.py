@@ -1,10 +1,12 @@
 """Offline BIST Pay Piyasası session validation for both scanners."""
+import os
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 # Official session ends at 18:10 TRT. Wait a further 15 min for daily data.
 CLOSE_GATE = time(18, 25)
+CATCH_UP_END = time(6, 0)
 # https://www.borsaistanbul.com/resmi-tatil-gunleri
 CLOSED = {
     2025: "01-01 03-31 04-01 04-23 05-01 05-19 06-06 06-07 06-08 06-09 07-15 08-30 10-29",
@@ -20,13 +22,27 @@ def is_session(day):
     return day.year in CLOSED and day.weekday() < 5 and day.isoformat()[5:] not in CLOSED[day.year].split()
 
 def decision(now=None):
-    now = now if now is not None else datetime.now(timezone.utc)
+    if now is None:
+        # Pin the same start time for both scanner steps in one workflow run.
+        pinned = os.environ.get("BIST_SCAN_STARTED_AT")
+        try:
+            now = datetime.fromisoformat(pinned) if pinned else datetime.now(timezone.utc)
+        except ValueError:
+            return None, "INVALID_SCAN_CLOCK"
+        if now.utcoffset() is None:
+            return None, "INVALID_SCAN_CLOCK"
     if now.utcoffset() is None:
         raise ValueError("Saat dilimi gerekli.")
     local = now.astimezone(ISTANBUL)
     day = local.date()
     if day.year not in CLOSED:
         return None, "CALENDAR_UNKNOWN"
+    # Only the immediately preceding civil date can be recovered. No weekend
+    # backfill, guessed calendar year, or use of today's intraday bar.
+    if local.time() < CATCH_UP_END:
+        prior = day - timedelta(days=1)
+        if is_session(prior):
+            return prior.isoformat(), "OVERNIGHT_CATCH_UP"
     if not is_session(day):
         return None, "MARKET_CLOSED"
     if local.time() < CLOSE_GATE:

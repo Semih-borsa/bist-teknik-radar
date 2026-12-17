@@ -442,6 +442,10 @@ def main() -> int:
         print("Nadaraya atlandı: aynı seansa ait doğrulanmış ana feed yok.")
         return 0
 
+    if status == "OVERNIGHT_CATCH_UP" and feed.get("nadarayaMarketDate") == market_date and feed.get("nadarayaStatus") == "Güncel":
+        print(f"Nadaraya atlandı: CLOSE_ALREADY_COMPLETE ({market_date}).")
+        return 0
+    print(f"Nadaraya hedefi: {market_date} ({status}).")
     symbols = []
     failed = []
     try:
@@ -469,6 +473,14 @@ def main() -> int:
             insufficient_history=history,
             stale_data=stale,
         )
+        if status == "OVERNIGHT_CATCH_UP" and feed.get("nadarayaMarketDate") == market_date:
+            old = feed.get("nadarayaStats") or {}
+            old_coverage = old.get("availableSymbols", 0) - old.get("insufficientHistorySymbols", 0)
+            if len(frames) - insufficient <= old_coverage:
+                print(f"Nadaraya atlandı: NO_COVERAGE_IMPROVEMENT ({market_date}).")
+                return 0
+        updated["nadarayaMarketDate"] = market_date
+        updated["nadarayaSessionRunMode"] = status
         write_feed(updated)
         print(
             f"Nadaraya: {len(frames)} hisse verisi; {len(results)} eşleşme; "
@@ -478,7 +490,7 @@ def main() -> int:
 
     except Exception as exc:
         # Nadaraya ek modüldür; hata alırsa ana teknik feed'in commit edilmesini engellemez.
-        if feed:
+        if feed and status != "OVERNIGHT_CATCH_UP":
             feed["nadarayaUpdatedAt"] = now_iso()
             feed["nadarayaStatus"] = "Hata: " + str(exc)[:240]
             if symbols and len(failed) == len(symbols):
