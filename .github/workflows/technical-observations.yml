@@ -5,6 +5,8 @@ on:
   schedule:
     # Hafta içi Türkiye saatiyle 18:27 ve 18:42; ikinci çalışma geciken kapanış verisini kontrol eder.
     - cron: "27,42 15 * * 1-5"
+    # 00:17 TRT: sadece hemen önceki tamamlanmış gün için yedek çalışma.
+    - cron: "17 21 * * 1-5"
 
 permissions:
   contents: write
@@ -20,6 +22,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -29,6 +33,8 @@ jobs:
         run: pip install -r automation/requirements.txt
       - name: Testleri çalıştır
         run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Her iki tarama için ortak başlangıç saati
+        run: echo "BIST_SCAN_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" >> "$GITHUB_ENV"
       - name: Teknik gözlem taramasını çalıştır
         run: python automation/scanner.py
       - name: Nadaraya taramasını çalıştır
