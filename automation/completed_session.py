@@ -11,8 +11,12 @@ CATCH_UP_END = time(6, 0)
 CLOSED = {
     2025: "01-01 03-31 04-01 04-23 05-01 05-19 06-06 06-07 06-08 06-09 07-15 08-30 10-29",
     2026: "01-01 03-20 03-21 03-22 04-23 05-01 05-19 05-27 05-28 05-29 05-30 07-15 08-30 10-29",
+    # BIST Pay Piyasası 2027 tatil tablosu (22.12.2026, 54724 sayılı duyuru, Ek-3):
+    # https://www.borsaistanbul.com/files/pay-piyasas%C4%B1-2027-y%C4%B1l%C4%B1-tatil-tablosu.pdf
+    2027: "01-01 03-09 03-10 03-11 04-23 05-01 05-15 05-16 05-17 05-18 05-19 07-15 08-30 10-29",
 }
-# Half sessions are valid for tracking, but scans still wait until 18:25.
+# Half sessions (2027-03-08 and 2027-10-28 included) are valid for tracking,
+# but scans still wait until 18:25.
 SNAPSHOTS = {
     "2026-12-15": "b573316f790770447172e88fc4bc8bb88034a9a3",
     "2026-12-16": "3f8e578e22d515b3244adbb7ab675340063f7970",
